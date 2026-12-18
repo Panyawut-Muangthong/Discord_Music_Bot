@@ -25,6 +25,23 @@ const ytdlpPath =
     ? systemYtdlp
     : path.join(binDir, process.platform === 'win32' ? 'yt-dlp.exe' : 'yt-dlp');
 
+const cookiesFilePath = path.join(require('os').tmpdir(), 'yt-cookies.txt');
+function getCookiesArg() {
+  const raw = (process.env.YOUTUBE_COOKIES || '').trim();
+  if (!raw) return [];
+  try {
+    if (!fs.existsSync(cookiesFilePath)) {
+      const decoded = raw.includes('# Netscape HTTP Cookie File')
+        ? raw
+        : Buffer.from(raw, 'base64').toString('utf8');
+      fs.writeFileSync(cookiesFilePath, decoded, 'utf8');
+    }
+    return ['--cookies', cookiesFilePath];
+  } catch {
+    return [];
+  }
+}
+
 async function ensureYtdlpBinary() {
   if (fs.existsSync(ytdlpPath)) return ytdlpPath;
   fs.mkdirSync(binDir, { recursive: true });
@@ -398,6 +415,7 @@ class MusicService {
                 '--js-runtimes',
                 `node:${process.execPath}`,
                 ...(process.platform === 'win32' ? ['--force-ipv4'] : []),
+                ...getCookiesArg(),
                 ...extraArgs,
                 '-f',
                 formatSelector,
