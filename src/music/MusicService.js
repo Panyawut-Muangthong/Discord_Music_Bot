@@ -19,7 +19,11 @@ try {
 } catch {}
 
 const binDir = path.join(__dirname, '..', '..', 'bin');
-const ytdlpPath = path.join(binDir, process.platform === 'win32' ? 'yt-dlp.exe' : 'yt-dlp');
+const systemYtdlp = '/usr/local/bin/yt-dlp';
+const ytdlpPath =
+  process.platform !== 'win32' && fs.existsSync(systemYtdlp)
+    ? systemYtdlp
+    : path.join(binDir, process.platform === 'win32' ? 'yt-dlp.exe' : 'yt-dlp');
 
 async function ensureYtdlpBinary() {
   if (fs.existsSync(ytdlpPath)) return ytdlpPath;

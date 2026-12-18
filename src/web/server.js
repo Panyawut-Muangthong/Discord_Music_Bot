@@ -79,7 +79,8 @@ function startWebServer(port = 3000) {
       const tracks = await musicService.search(q, 12, mode);
       res.json({ tracks });
     } catch (err) {
-      res.status(500).json({ error: err.message });
+      console.error('[Web] /add error:', err);
+      res.status(500).json({ error: err?.message || String(err) || 'Failed to add track' });
     }
   });
 
@@ -111,7 +112,8 @@ function startWebServer(port = 3000) {
       const item = await roomManager.addTrack(guildId, channelId, track, addedBy);
       res.json({ ok: true, item });
     } catch (err) {
-      res.status(500).json({ error: err.message });
+      console.error('[Web] /add error:', err);
+      res.status(500).json({ error: err?.message || String(err) || 'Failed to add track' });
     }
   });
 
@@ -160,7 +162,8 @@ function startWebServer(port = 3000) {
       const ok = await roomManager.seek(guildId, channelId, req.body.seconds);
       res.json({ ok });
     } catch (err) {
-      res.status(500).json({ error: err.message });
+      console.error('[Web] /add error:', err);
+      res.status(500).json({ error: err?.message || String(err) || 'Failed to add track' });
     }
   });
 
@@ -275,7 +278,8 @@ function startWebServer(port = 3000) {
       }));
       res.json({ tracks });
     } catch (err) {
-      res.status(500).json({ error: err.message });
+      console.error('[Web] /add error:', err);
+      res.status(500).json({ error: err?.message || String(err) || 'Failed to add track' });
     }
   });
 
@@ -356,7 +360,8 @@ function startWebServer(port = 3000) {
       }));
       res.json({ tracks });
     } catch (err) {
-      res.status(500).json({ error: err.message });
+      console.error('[Web] /add error:', err);
+      res.status(500).json({ error: err?.message || String(err) || 'Failed to add track' });
     }
   });
 
