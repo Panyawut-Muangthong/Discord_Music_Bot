@@ -1,0 +1,258 @@
+<!DOCTYPE html>
+<html lang="th">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>YT Music Room — จัดการเพลงห้องเสียง Discord</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Noto+Sans+Thai:wght@400;500;600;700&family=Roboto:wght@400;500;700&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="/styles.css" />
+</head>
+<body>
+  <div class="ytm-app">
+    <!-- Left Sidebar -->
+    <aside id="sidebar" class="ytm-sidebar">
+      <div class="sidebar-top">
+        <button id="btnSidebarClose" class="icon-btn mobile-only" type="button" aria-label="ปิดเมนู">✕</button>
+        <div class="ytm-brand">
+          <span class="ytm-logo" aria-hidden="true">
+            <svg viewBox="0 0 24 24" width="24" height="24" fill="none">
+              <circle cx="12" cy="12" r="11" fill="#FF0000" />
+              <circle cx="12" cy="12" r="6.5" stroke="#FFFFFF" stroke-width="1.3" />
+              <polygon points="10.2,8.8 15.8,12 10.2,15.2" fill="#FFFFFF" />
+            </svg>
+          </span>
+          <div class="brand-text">
+            <span class="brand-title">Music</span>
+            <span class="brand-sub">Discord Room</span>
+          </div>
+        </div>
+      </div>
+
+      <nav class="sidebar-nav" aria-label="เมนูหลัก">
+        <button class="nav-item active" data-nav="home" type="button">
+          <span class="nav-icon">🏠</span>
+          <span>หน้าแรก</span>
+        </button>
+        <button class="nav-item" data-nav="search" type="button">
+          <span class="nav-icon">🔍</span>
+          <span>ค้นหา</span>
+        </button>
+        <button class="nav-item" data-nav="queue" type="button">
+          <span class="nav-icon">📜</span>
+          <span>คิวเพลง</span>
+          <span id="navQueueBadge" class="nav-badge">0</span>
+        </button>
+        <button id="navSpotify" class="nav-item" data-nav="spotify" type="button" style="display: none;">
+          <span class="nav-icon">💚</span>
+          <span>เพลง Spotify ของฉัน</span>
+        </button>
+        <button id="navYoutube" class="nav-item" data-nav="youtube" type="button" style="display: none;">
+          <span class="nav-icon">❤️</span>
+          <span>เพลง YT Music ของฉัน</span>
+        </button>
+      </nav>
+
+      <div class="sidebar-divider"></div>
+
+      <div class="sidebar-rooms-section">
+        <div class="sidebar-section-header">
+          <span>ห้องเสียง (Voice Rooms)</span>
+          <span id="roomCount" class="count-pill">0</span>
+        </div>
+        <div id="roomsList" class="rooms-list">
+          <div class="empty-state-sm">กำลังรอการเชื่อมต่อจาก Discord Bot...</div>
+        </div>
+      </div>
+    </aside>
+
+    <!-- Mobile Sidebar Backdrop -->
+    <div id="sidebarBackdrop" class="sidebar-backdrop hidden"></div>
+
+    <!-- Main Workspace (Topbar + Content) -->
+    <div class="ytm-main-wrapper">
+      <!-- Top Bar -->
+      <header class="ytm-topbar">
+        <div class="topbar-left">
+          <button id="btnMenuToggle" class="icon-btn mobile-only" type="button" aria-label="เปิดเมนู">☰</button>
+          <form id="searchForm" class="ytm-search-form" autocomplete="off">
+            <div class="search-box-wrap">
+              <span class="search-icon" aria-hidden="true">🔍</span>
+              <input
+                type="text"
+                id="searchInput"
+                placeholder="ค้นหาเพลง ศิลปิน หรือวางลิงก์ YouTube / YT Music / Spotify..."
+                autocomplete="off"
+                spellcheck="false"
+              />
+              <button id="btnClearSearch" class="clear-search-btn hidden" type="button" title="ล้างคำค้นหา">✕</button>
+              <div id="suggestionsBox" class="suggestions-box hidden" role="listbox"></div>
+            </div>
+            <select id="searchMode" class="search-mode-select" title="โหมดค้นหา">
+              <option value="all">ทั้งหมด</option>
+              <option value="music">เน้นเพลง YT Music</option>
+              <option value="video">วิดีโอ</option>
+            </select>
+            <button type="submit" class="btn-search-submit">ค้นหา</button>
+          </form>
+        </div>
+
+        <div class="topbar-right">
+          <span id="guestBadge" class="guest-pill" title="ใช้งานได้ทันทีโดยไม่ต้องล็อกอิน">โหมดผู้เยี่ยมชม</span>
+          <button id="btnSpotify" class="btn-connect btn-connect-spotify" type="button">เชื่อมต่อ Spotify</button>
+          <button id="btnGoogle" class="btn-connect btn-connect-yt" type="button">เชื่อมต่อ YT Music</button>
+        </div>
+      </header>
+
+      <!-- Main Scrollable Content -->
+      <main class="ytm-content">
+        <!-- Active Room Status Strip -->
+        <section class="active-room-strip">
+          <div class="room-strip-info">
+            <span class="room-live-dot" id="roomLiveDot"></span>
+            <div>
+              <div class="room-strip-title">
+                <span id="activeRoomName">ยังไม่ได้เลือกห้องเสียง</span>
+              </div>
+              <div id="activeRoomMembers" class="room-strip-sub">เลือกห้องเสียงจากแถบด้านซ้ายเพื่อเริ่มเปิดเพลง</div>
+            </div>
+          </div>
+          <div class="room-strip-right">
+            <span id="userIdentity" class="user-identity-pill">ใช้งานในชื่อ: ผู้เยี่ยมชม</span>
+          </div>
+        </section>
+
+        <!-- Home Recommended Shelves (YouTube Music Style) -->
+        <section id="homeSection" class="home-section">
+          <div id="homeShelves" class="home-shelves">
+            <div class="empty-state-sm">กำลังโหลดเพลงแนะนำสำหรับคุณ...</div>
+          </div>
+        </section>
+
+        <!-- Mode Filter Pills + Search Results -->
+        <section id="resultsSection" class="results-section hidden">
+          <div class="results-header">
+            <div>
+              <h2 id="resultsTitle">ค้นหาเพลง</h2>
+              <p id="resultsSubtitle" class="section-sub">ผลลัพธ์จาก YouTube Music และ YouTube</p>
+            </div>
+            <div class="mode-pills" id="modePills">
+              <button class="mode-pill active" type="button" data-mode="all">ทั้งหมด</button>
+              <button class="mode-pill" type="button" data-mode="music">🎵 เน้นเพลง YT Music</button>
+              <button class="mode-pill" type="button" data-mode="video">📺 วิดีโอ</button>
+            </div>
+          </div>
+
+          <div id="resultsList" class="track-list">
+            <div class="empty-hero">
+              <div class="empty-hero-icon">🎵</div>
+              <h3>พร้อมเปิดเพลงให้ห้องเสียงของคุณ</h3>
+              <p>พิมพ์ชื่อเพลง ศิลปิน หรือวางลิงก์ YouTube / YT Music / Spotify ด้านบน แล้วกด <strong>+ เพิ่ม</strong></p>
+            </div>
+          </div>
+        </section>
+
+        <!-- Full Queue / Split Player View (YouTube Music Now Playing + Up Next style) -->
+        <section id="queuePageSection" class="queue-page-section hidden">
+          <div class="ytm-split-player">
+            <div class="split-art-col">
+              <div id="splitCoverWrap" class="split-cover-wrap">
+                <div class="split-cover-placeholder">🎵</div>
+              </div>
+              <div id="splitTrackInfo" class="split-track-info">
+                <h3>ยังไม่มีเพลงที่กำลังเล่น</h3>
+                <p class="section-sub">เลือกเพลงแล้วกด + เพิ่ม เพื่อเริ่มเล่น</p>
+              </div>
+            </div>
+            <div class="split-queue-col">
+              <div class="results-header">
+                <div>
+                  <h2>ถัดไป</h2>
+                  <p class="section-sub">ลากเพลงเพื่อสลับลำดับ หรือกด ↑ / ↓ และ 🗑️ เพื่อลบ</p>
+                </div>
+                <span id="queuePageCount" class="count-pill">0 เพลง</span>
+              </div>
+              <div id="queuePageList" class="queue-list"></div>
+            </div>
+          </div>
+        </section>
+      </main>
+    </div>
+
+    <!-- Interactive Queue Drawer (Slide-up/Side Panel from Bottom Bar) -->
+    <aside id="queueDrawer" class="queue-drawer hidden" aria-label="คิวเพลง">
+      <div class="queue-drawer-header">
+        <div>
+          <h3>ถัดไปในคิว</h3>
+          <span id="queueDrawerSub" class="section-sub">จัดลำดับด้วย ↑ / ↓ หรือลากวาง</span>
+        </div>
+        <div class="queue-drawer-actions">
+          <span id="queueCount" class="count-pill">0</span>
+          <button id="btnCloseQueueDrawer" class="icon-btn" type="button" title="ปิดหน้าต่างคิว">✕</button>
+        </div>
+      </div>
+      <div class="queue-drawer-now">
+        <div class="queue-label">กำลังเล่น</div>
+        <div id="drawerNowPlaying" class="drawer-now-card">
+          <span class="muted">ยังไม่มีเพลงที่กำลังเล่น</span>
+        </div>
+      </div>
+      <div class="queue-label">คิวถัดไป</div>
+      <div id="queueList" class="queue-list">
+        <div class="empty-state-sm">คิวเพลงว่างอยู่</div>
+      </div>
+    </aside>
+
+    <!-- Persistent Bottom Player Bar (YouTube Music Style) -->
+    <footer class="ytm-player-bar">
+      <!-- Top-edge Red Seek / Progress Bar -->
+      <div class="seek-bar-wrap" id="seekBarWrap">
+        <input id="seekSlider" class="seek-slider" type="range" min="0" max="100" value="0" disabled aria-label="กรอเพลง" />
+        <div id="seekTooltip" class="seek-tooltip hidden">0:00</div>
+      </div>
+
+      <!-- Left: Controls + Time -->
+      <div class="player-left">
+        <button id="btnPause" class="player-btn player-btn-main" type="button" disabled title="เล่น / พัก">▶️</button>
+        <button id="btnSkip" class="player-btn" type="button" disabled title="ข้ามเพลง">⏭️</button>
+        <button id="btnStop" class="player-btn player-btn-stop" type="button" disabled title="หยุดและล้างคิว">⏹️</button>
+        <span id="playerTime" class="player-time">0:00 / 0:00</span>
+        <span id="playerStatus" class="player-status-badge">ว่าง</span>
+      </div>
+
+      <!-- Center: Now Playing -->
+      <div id="nowPlayingContent" class="player-center">
+        <div class="player-idle">
+          <div class="player-thumb-placeholder">🎵</div>
+          <div class="player-track-meta">
+            <div class="player-track-title">ยังไม่มีเพลงที่กำลังเล่น</div>
+            <div class="player-track-sub">เลือกเพลงแล้วกด + เพิ่ม เพื่อเริ่มเล่นในห้องเสียง</div>
+          </div>
+        </div>
+      </div>
+
+      <!-- Right: Low-Bandwidth Toggle, Volume & Queue Toggle -->
+      <div class="player-right">
+        <button id="btnLowBandwidth" class="queue-toggle-btn" type="button" title="สลับโหมดเน็ตช้า (64kbps ลื่นไม่สะดุด) / คุณภาพสูง (HD)">
+          <span>📶 ลื่นไหล</span>
+        </button>
+        <label class="volume-control" title="ระดับเสียง">
+          <span class="volume-icon">🔊</span>
+          <input id="volumeSlider" type="range" min="0" max="150" value="80" />
+          <span id="volumeValue" class="volume-value">80%</span>
+        </label>
+        <button id="btnToggleQueue" class="queue-toggle-btn" type="button" title="เปิด/ปิด คิวเพลง">
+          <span>📜 คิวเพลง</span>
+          <span id="playerQueueBadge" class="queue-btn-badge">0</span>
+        </button>
+      </div>
+    </footer>
+  </div>
+
+  <div id="toast" class="toast hidden"></div>
+
+  <script src="/socket.io/socket.io.js"></script>
+  <script src="/app.js"></script>
+</body>
+</html>
