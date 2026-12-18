@@ -383,15 +383,13 @@ class MusicService {
         ? 'bestaudio[abr<=96]/bestaudio[abr<=128]/bestaudio/best'
         : 'bestaudio[ext=webm]/bestaudio/best';
 
-      const streamInfo = await this._runSerializedYtdlp(
-        () =>
-          new Promise((resolve, reject) => {
-            const proc = spawn(
-              ytdlpPath,
-              [
+      const runYtdlpOnce = (extraArgs = []) =>
+        this._runSerializedYtdlp(
+          () =>
+            new Promise((resolve, reject) => {
+              const args = [
                 '-j',
                 '--no-playlist',
-                '--force-ipv4',
                 '--no-warnings',
                 '--no-check-certificates',
                 '--no-cache-dir',
@@ -399,37 +397,50 @@ class MusicService {
                 '2',
                 '--js-runtimes',
                 `node:${process.execPath}`,
+                ...(process.platform === 'win32' ? ['--force-ipv4'] : []),
+                ...extraArgs,
                 '-f',
                 formatSelector,
                 targetUrl,
-              ],
-              { stdio: ['ignore', 'pipe', 'pipe'] }
-            );
+              ];
+              const proc = spawn(ytdlpPath, args, { stdio: ['ignore', 'pipe', 'pipe'] });
 
-            let out = '';
-            let errOut = '';
-            proc.stdout.on('data', (d) => (out += d.toString()));
-            proc.stderr.on('data', (d) => (errOut += d.toString()));
-            proc.on('error', reject);
-            proc.on('close', (code) => {
-              if (code !== 0 || !out.trim()) {
-                return reject(new Error(errOut.trim() || `yt-dlp exited with code ${code}`));
-              }
-              try {
-                const info = JSON.parse(out.trim().split(/\r?\n/)[0]);
-                if (!info.url || !info.url.startsWith('http')) {
-                  return reject(new Error('yt-dlp did not return a valid stream URL'));
+              let out = '';
+              let errOut = '';
+              proc.stdout.on('data', (d) => (out += d.toString()));
+              proc.stderr.on('data', (d) => (errOut += d.toString()));
+              proc.on('error', reject);
+              proc.on('close', (code) => {
+                if (code !== 0 || !out.trim()) {
+                  return reject(new Error(errOut.trim() || `yt-dlp exited with code ${code}`));
                 }
-                resolve({
-                  url: info.url,
-                  headers: info.http_headers || {},
-                });
-              } catch (parseErr) {
-                reject(new Error(`Failed to parse yt-dlp metadata: ${parseErr.message}`));
-              }
-            });
-          })
-      );
+                try {
+                  const info = JSON.parse(out.trim().split(/\r?\n/)[0]);
+                  if (!info.url || !info.url.startsWith('http')) {
+                    return reject(new Error('yt-dlp did not return a valid stream URL'));
+                  }
+                  resolve({
+                    url: info.url,
+                    headers: info.http_headers || {},
+                  });
+                } catch (parseErr) {
+                  reject(new Error(`Failed to parse yt-dlp metadata: ${parseErr.message}`));
+                }
+              });
+            })
+        );
+
+      let streamInfo;
+      try {
+        streamInfo = await runYtdlpOnce();
+      } catch (firstErr) {
+        // Fallback for cloud/datacenter IPs (e.g. Render) when default client fails
+        console.warn('[MusicService] Retrying yt-dlp with fallback clients:', firstErr.message);
+        streamInfo = await runYtdlpOnce([
+          '--extractor-args',
+          'youtube:player_client=tv_simply,android_vr',
+        ]);
+      }
 
       if (this._streamCache.size >= 30) {
         const oldestKey = this._streamCache.keys().next().value;
