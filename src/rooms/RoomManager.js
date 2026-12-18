@@ -403,9 +403,9 @@ class RoomManager extends EventEmitter {
     if (room.status === 'idle' && !room.currentTrack) {
       await this._playNext(room);
     } else {
-      // Pre-warm the next 2 songs in queue so skip/next is instant
-      for (const upcoming of room.queue.slice(0, 2)) {
-        musicService.prewarmTrack(upcoming, room.lowBandwidth);
+      // Pre-warm only the next 1 song in queue (keeps RAM low on 512MB hosts)
+      if (room.queue[0]) {
+        musicService.prewarmTrack(room.queue[0], room.lowBandwidth);
       }
       this._emitUpdate(guildId);
     }
@@ -446,9 +446,9 @@ class RoomManager extends EventEmitter {
     room.status = 'playing';
     this._emitUpdate(room.guildId);
 
-    // Pre-warm the next 2 tracks in the background
-    for (const upcoming of room.queue.slice(0, 2)) {
-      musicService.prewarmTrack(upcoming, room.lowBandwidth);
+    // Pre-warm only the next 1 track in the background
+    if (room.queue[0]) {
+      musicService.prewarmTrack(room.queue[0], room.lowBandwidth);
     }
 
     try {

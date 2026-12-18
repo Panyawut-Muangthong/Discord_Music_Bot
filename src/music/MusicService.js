@@ -39,8 +39,18 @@ class MusicService {
     this._ytInitPromise = null;
     this._streamCache = new Map();
     this._inFlightResolves = new Map();
+    this._ytdlpLock = Promise.resolve();
     this._homeCache = null;
     this._homeCacheExpires = 0;
+  }
+
+  /**
+   * Run yt-dlp one at a time so child processes never exceed 512MB container RAM.
+   */
+  _runSerializedYtdlp(fn) {
+    const next = this._ytdlpLock.then(fn, fn);
+    this._ytdlpLock = next.catch(() => {});
+    return next;
   }
 
   /**
@@ -54,26 +64,21 @@ class MusicService {
     const queries = [
       { title: 'เพลงแนะนำสำหรับคุณ', query: 'เพลงฮิตไทยมาแรง', mode: 'music' },
       { title: 'เพลงฮิตติดกระแส', query: 'Top Thai Hits', mode: 'music' },
-      { title: 'มิวสิกวิดีโอยอดนิยม', query: 'Official MV เพลงใหม่', mode: 'video' },
     ];
 
-    const shelves = await Promise.all(
-      queries.map(async (q) => {
-        try {
-          const tracks = await this.search(q.query, 8, q.mode);
-          return { title: q.title, tracks };
-        } catch {
-          return { title: q.title, tracks: [] };
-        }
-      })
-    );
+    const shelves = [];
+    for (const q of queries) {
+      try {
+        const tracks = await this.search(q.query, 8, q.mode, { skipPrewarm: true });
+        if (tracks.length > 0) shelves.push({ title: q.title, tracks });
+      } catch {}
+    }
 
-    const nonEmpty = shelves.filter((s) => s.tracks.length > 0);
-    if (nonEmpty.length > 0) {
-      this._homeCache = nonEmpty;
+    if (shelves.length > 0) {
+      this._homeCache = shelves;
       this._homeCacheExpires = Date.now() + 15 * 60 * 1000;
     }
-    return nonEmpty;
+    return shelves;
   }
 
   async _getInnertube() {
@@ -146,7 +151,7 @@ class MusicService {
    * @param {number} limit
    * @param {'music'|'video'|'all'} mode
    */
-  async search(query, limit = 10, mode = 'all') {
+  async search(query, limit = 10, mode = 'all', _opts = {}) {
     const trimmed = (query || '').trim();
     if (!trimmed) return [];
 
@@ -333,9 +338,9 @@ class MusicService {
     }
 
     const finalResults = results.slice(0, limit);
-    // Pre-warm top 2 results in background so clicking "+ เพิ่ม" on the first song is instant
-    for (const t of finalResults.slice(0, 2)) {
-      this.prewarmTrack(t, true);
+    // Pre-warm only the #1 result when not called from Home feed (keeps RAM under 512MB)
+    if (!_opts.skipPrewarm && finalResults[0]) {
+      this.prewarmTrack(finalResults[0], true);
     }
     return finalResults;
   }
@@ -374,50 +379,58 @@ class MusicService {
         ? 'bestaudio[abr<=96]/bestaudio[abr<=128]/bestaudio/best'
         : 'bestaudio[ext=webm]/bestaudio/best';
 
-      const streamInfo = await new Promise((resolve, reject) => {
-        const proc = spawn(
-          ytdlpPath,
-          [
-            '-j',
-            '--no-playlist',
-            '--force-ipv4',
-            '--no-warnings',
-            '--no-check-certificates',
-            '--extractor-retries',
-            '2',
-            '--js-runtimes',
-            `node:${process.execPath}`,
-            '-f',
-            formatSelector,
-            targetUrl,
-          ],
-          { stdio: ['ignore', 'pipe', 'pipe'] }
-        );
+      const streamInfo = await this._runSerializedYtdlp(
+        () =>
+          new Promise((resolve, reject) => {
+            const proc = spawn(
+              ytdlpPath,
+              [
+                '-j',
+                '--no-playlist',
+                '--force-ipv4',
+                '--no-warnings',
+                '--no-check-certificates',
+                '--no-cache-dir',
+                '--extractor-retries',
+                '2',
+                '--js-runtimes',
+                `node:${process.execPath}`,
+                '-f',
+                formatSelector,
+                targetUrl,
+              ],
+              { stdio: ['ignore', 'pipe', 'pipe'] }
+            );
 
-        let out = '';
-        let errOut = '';
-        proc.stdout.on('data', (d) => (out += d.toString()));
-        proc.stderr.on('data', (d) => (errOut += d.toString()));
-        proc.on('error', reject);
-        proc.on('close', (code) => {
-          if (code !== 0 || !out.trim()) {
-            return reject(new Error(errOut.trim() || `yt-dlp exited with code ${code}`));
-          }
-          try {
-            const info = JSON.parse(out.trim().split(/\r?\n/)[0]);
-            if (!info.url || !info.url.startsWith('http')) {
-              return reject(new Error('yt-dlp did not return a valid stream URL'));
-            }
-            resolve({
-              url: info.url,
-              headers: info.http_headers || {},
+            let out = '';
+            let errOut = '';
+            proc.stdout.on('data', (d) => (out += d.toString()));
+            proc.stderr.on('data', (d) => (errOut += d.toString()));
+            proc.on('error', reject);
+            proc.on('close', (code) => {
+              if (code !== 0 || !out.trim()) {
+                return reject(new Error(errOut.trim() || `yt-dlp exited with code ${code}`));
+              }
+              try {
+                const info = JSON.parse(out.trim().split(/\r?\n/)[0]);
+                if (!info.url || !info.url.startsWith('http')) {
+                  return reject(new Error('yt-dlp did not return a valid stream URL'));
+                }
+                resolve({
+                  url: info.url,
+                  headers: info.http_headers || {},
+                });
+              } catch (parseErr) {
+                reject(new Error(`Failed to parse yt-dlp metadata: ${parseErr.message}`));
+              }
             });
-          } catch (parseErr) {
-            reject(new Error(`Failed to parse yt-dlp metadata: ${parseErr.message}`));
-          }
-        });
-      });
+          })
+      );
 
+      if (this._streamCache.size >= 30) {
+        const oldestKey = this._streamCache.keys().next().value;
+        this._streamCache.delete(oldestKey);
+      }
       this._streamCache.set(cacheKey, {
         info: streamInfo,
         expiresAt: Date.now() + 25 * 60 * 1000,
@@ -504,8 +517,8 @@ class MusicService {
 
     const ff = spawn(ffmpegPath, ffArgs, { stdio: ['ignore', 'pipe', 'pipe'] });
 
-    // 512KB PCM jitter buffer (~2.6s read-ahead) absorbs network hiccups without stuttering
-    const jitterBuffer = new PassThrough({ highWaterMark: 512 * 1024 });
+    // 128KB PCM jitter buffer (~0.7s read-ahead) keeps RAM low on 512MB containers
+    const jitterBuffer = new PassThrough({ highWaterMark: 128 * 1024 });
     ff.stdout.pipe(jitterBuffer);
 
     let stderrBuf = '';

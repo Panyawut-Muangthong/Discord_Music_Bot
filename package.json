@@ -4,7 +4,7 @@
   "description": "Multi-room Discord music bot with web dashboard, queue reordering, and optional Spotify/YouTube account linking",
   "main": "src/index.js",
   "scripts": {
-    "start": "node src/index.js",
+    "start": "node --max-old-space-size=256 src/index.js",
     "dev": "node --watch src/index.js"
   },
   "dependencies": {
