@@ -38,14 +38,52 @@ function startWebServer(port = 3000) {
   app.use(express.json());
   app.use(express.static(path.join(__dirname, 'public')));
 
-  // Broadcast live room/queue updates to all connected dashboard clients
+  // Broadcast live room/queue updates ONLY to clients viewing that specific Discord server
   roomManager.on('roomsUpdated', (payload) => {
-    io.emit('rooms:update', payload.rooms);
+    if (payload?.guildId) {
+      io.to(`guild:${payload.guildId}`).emit('rooms:update', payload.rooms);
+    }
   });
 
   io.on('connection', (socket) => {
-    socket.emit('rooms:update', roomManager.getRoomsSnapshot());
+    const initialGuild = socket.handshake.query?.guildId || null;
+    if (initialGuild) {
+      socket.join(`guild:${initialGuild}`);
+      socket.emit('rooms:update', roomManager.getRoomsSnapshot(initialGuild));
+    } else {
+      const fallbackRooms = roomManager.getRoomsSnapshot(null);
+      const fallbackGuildId = fallbackRooms[0]?.guildId;
+      if (fallbackGuildId) {
+        socket.join(`guild:${fallbackGuildId}`);
+      }
+      socket.emit('rooms:update', fallbackRooms);
+    }
+
+    socket.on('subscribe:guild', (guildId) => {
+      if (!guildId) return;
+      for (const r of socket.rooms) {
+        if (r.startsWith('guild:')) socket.leave(r);
+      }
+      socket.join(`guild:${guildId}`);
+      socket.emit('rooms:update', roomManager.getRoomsSnapshot(guildId));
+    });
   });
+
+  // Enforce that only users currently inside the target voice channel can modify it
+  function requireRoomMember(req, res, next) {
+    const { guildId, channelId } = req.params;
+    const userId =
+      req.headers['x-user-id'] ||
+      req.body?.userId ||
+      req.body?.addedBy?.id ||
+      '';
+    if (!roomManager.isUserInRoom(guildId, channelId, String(userId))) {
+      return res.status(403).json({
+        error: 'คุณต้องอยู่ในห้องเสียงนี้เท่านั้นจึงจะเพิ่มเพลงหรือจัดการคิวของห้องนี้ได้ (พิมพ์ /panel ใน Discord)',
+      });
+    }
+    next();
+  }
 
   // Healthcheck endpoint for 24/7 cloud hosting (Railway / Render / Fly.io)
   app.get('/health', (req, res) => {
@@ -102,7 +140,7 @@ function startWebServer(port = 3000) {
     res.status(204).end();
   });
 
-  app.post('/api/rooms/:guildId/:channelId/add', async (req, res) => {
+  app.post('/api/rooms/:guildId/:channelId/add', requireRoomMember, async (req, res) => {
     try {
       const { guildId, channelId } = req.params;
       const { track, addedBy } = req.body;
@@ -117,7 +155,7 @@ function startWebServer(port = 3000) {
     }
   });
 
-  app.post('/api/rooms/:guildId/:channelId/reorder', (req, res) => {
+  app.post('/api/rooms/:guildId/:channelId/reorder', requireRoomMember, (req, res) => {
     const { guildId, channelId } = req.params;
     const { fromIndex, toIndex } = req.body;
     const ok = roomManager.moveTrack(guildId, channelId, Number(fromIndex), Number(toIndex));
@@ -125,38 +163,38 @@ function startWebServer(port = 3000) {
     res.json({ ok: true });
   });
 
-  app.delete('/api/rooms/:guildId/:channelId/queue/:queueId', (req, res) => {
+  app.delete('/api/rooms/:guildId/:channelId/queue/:queueId', requireRoomMember, (req, res) => {
     const { guildId, channelId, queueId } = req.params;
     const ok = roomManager.removeTrack(guildId, channelId, queueId);
     if (!ok) return res.status(404).json({ error: 'Track not found in queue.' });
     res.json({ ok: true });
   });
 
-  app.post('/api/rooms/:guildId/:channelId/skip', async (req, res) => {
+  app.post('/api/rooms/:guildId/:channelId/skip', requireRoomMember, async (req, res) => {
     const { guildId, channelId } = req.params;
     const ok = await roomManager.skip(guildId, channelId);
     res.json({ ok });
   });
 
-  app.post('/api/rooms/:guildId/:channelId/pause', (req, res) => {
+  app.post('/api/rooms/:guildId/:channelId/pause', requireRoomMember, (req, res) => {
     const { guildId, channelId } = req.params;
     const status = roomManager.togglePause(guildId, channelId);
     res.json({ ok: Boolean(status), status });
   });
 
-  app.post('/api/rooms/:guildId/:channelId/stop', (req, res) => {
+  app.post('/api/rooms/:guildId/:channelId/stop', requireRoomMember, (req, res) => {
     const { guildId, channelId } = req.params;
     const ok = roomManager.stop(guildId, channelId);
     res.json({ ok });
   });
 
-  app.post('/api/rooms/:guildId/:channelId/volume', (req, res) => {
+  app.post('/api/rooms/:guildId/:channelId/volume', requireRoomMember, (req, res) => {
     const { guildId, channelId } = req.params;
     const ok = roomManager.setVolume(guildId, channelId, req.body.volume);
     res.json({ ok });
   });
 
-  app.post('/api/rooms/:guildId/:channelId/seek', async (req, res) => {
+  app.post('/api/rooms/:guildId/:channelId/seek', requireRoomMember, async (req, res) => {
     try {
       const { guildId, channelId } = req.params;
       const ok = await roomManager.seek(guildId, channelId, req.body.seconds);
@@ -167,7 +205,7 @@ function startWebServer(port = 3000) {
     }
   });
 
-  app.post('/api/rooms/:guildId/:channelId/low-bandwidth', (req, res) => {
+  app.post('/api/rooms/:guildId/:channelId/low-bandwidth', requireRoomMember, (req, res) => {
     const { guildId, channelId } = req.params;
     const ok = roomManager.setLowBandwidth(guildId, channelId, req.body.enabled);
     res.json({ ok });

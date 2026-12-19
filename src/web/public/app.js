@@ -1,5 +1,3 @@
-const socket = io();
-
 const params = new URLSearchParams(window.location.search);
 let sessionId = params.get('session') || localStorage.getItem('rm_session');
 if (!sessionId) {
@@ -7,14 +5,28 @@ if (!sessionId) {
 }
 localStorage.setItem('rm_session', sessionId);
 
+const urlUserId = params.get('userId');
+const urlUserName = params.get('userName');
+const urlGuildId = params.get('guild');
+const urlRoomId = params.get('room');
+
+if (urlUserId) localStorage.setItem('rm_user_id', urlUserId);
+if (urlUserName) localStorage.setItem('rm_user_name', urlUserName);
+if (urlGuildId) localStorage.setItem('rm_guild_id', urlGuildId);
+if (urlRoomId) localStorage.setItem('rm_room_id', urlRoomId);
+
 const currentUser = {
-  id: params.get('userId') || 'web-guest',
-  name: params.get('userName') || 'ผู้เยี่ยมชม',
+  id: urlUserId || localStorage.getItem('rm_user_id') || 'web-guest',
+  name: urlUserName || localStorage.getItem('rm_user_name') || 'ผู้เยี่ยมชม',
 };
 
 let rooms = [];
-let selectedGuildId = params.get('guild') || null;
-let selectedChannelId = params.get('room') || null;
+let selectedGuildId = urlGuildId || localStorage.getItem('rm_guild_id') || null;
+let selectedChannelId = urlRoomId || localStorage.getItem('rm_room_id') || null;
+
+const socket = io({
+  query: { guildId: selectedGuildId || '' },
+});
 let activeNav = 'home';
 let dragFromIndex = null;
 let lastTracks = [];
@@ -110,6 +122,18 @@ function getSelectedRoom() {
   return rooms.find(
     (r) => r.guildId === selectedGuildId && r.channelId === selectedChannelId
   );
+}
+
+function canControlRoom(room) {
+  if (!room || !currentUser.id || currentUser.id === 'web-guest') return false;
+  return room.members.some((m) => m.id === currentUser.id);
+}
+
+function getAuthHeaders(extra = {}) {
+  return {
+    'x-user-id': currentUser.id,
+    ...extra,
+  };
 }
 
 // --- Mobile Sidebar ---
@@ -250,12 +274,16 @@ function renderActiveRoom() {
     return;
   }
 
+  const canEdit = canControlRoom(room);
   roomLiveDotEl.classList.add('online');
   activeRoomNameEl.textContent = `${room.channelName} • ${room.guildName}`;
-  activeRoomMembersEl.textContent =
+  const memberStr =
     room.members.length > 0
       ? `สมาชิกในห้อง (${room.members.length}): ${room.members.map((m) => m.displayName).join(', ')}`
       : 'ยังไม่มีสมาชิกอยู่ในห้องเสียงนี้';
+  activeRoomMembersEl.textContent = canEdit
+    ? memberStr
+    : `${memberStr} • 👀 ดูอย่างเดียว (คุณไม่ได้อยู่ในห้องนี้)`;
 
   const statusMap = { idle: 'ว่าง', playing: 'กำลังเล่น', paused: 'พักอยู่' };
   playerStatusEl.textContent = statusMap[room.status] || room.status;
@@ -263,18 +291,20 @@ function renderActiveRoom() {
 
   const vol = room.volume ?? 80;
   volumeSlider.value = vol;
+  volumeSlider.disabled = !canEdit;
   volumeValueEl.textContent = `${vol}%`;
 
   if (btnLowBandwidth) {
     const isLow = room.lowBandwidth !== false;
     btnLowBandwidth.classList.toggle('active', isLow);
+    btnLowBandwidth.disabled = !canEdit;
     btnLowBandwidth.innerHTML = isLow ? '<span>📶 เน็ตช้า: เปิด</span>' : '<span>🎧 เสียง: HD</span>';
   }
 
   const hasTrack = Boolean(room.currentTrack);
-  btnPause.disabled = !hasTrack;
-  btnSkip.disabled = !hasTrack;
-  btnStop.disabled = !hasTrack && room.queue.length === 0;
+  btnPause.disabled = !canEdit || !hasTrack;
+  btnSkip.disabled = !canEdit || !hasTrack;
+  btnStop.disabled = !canEdit || (!hasTrack && room.queue.length === 0);
   btnPause.textContent = room.status === 'paused' ? '▶️' : '⏸️';
   btnPause.title = room.status === 'paused' ? 'เล่นต่อ' : 'พักเพลง';
 
@@ -289,7 +319,7 @@ function renderActiveRoom() {
       liveElapsedSec = Math.min(liveDurationSec || 99999, Number(room.elapsedSec) || 0);
       syncSeekBarUI();
     }
-    seekSlider.disabled = liveDurationSec <= 0;
+    seekSlider.disabled = !canEdit || liveDurationSec <= 0;
 
     nowPlayingContentEl.innerHTML = `
       <div class="player-now">
@@ -391,11 +421,15 @@ seekSlider.addEventListener('change', async () => {
   const room = getSelectedRoom();
   if (!room) return;
   try {
-    await fetch(`/api/rooms/${room.guildId}/${room.channelId}/seek`, {
+    const res = await fetch(`/api/rooms/${room.guildId}/${room.channelId}/seek`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: getAuthHeaders({ 'Content-Type': 'application/json' }),
       body: JSON.stringify({ seconds: targetSec }),
     });
+    if (!res.ok) {
+      const data = await res.json().catch(() => ({}));
+      showToast(data.error || 'ไม่สามารถกรอเพลงได้');
+    }
   } catch {
     showToast('ไม่สามารถกรอเพลงได้');
   }
@@ -405,10 +439,11 @@ function buildQueueHtml(room) {
   if (room.queue.length === 0) {
     return `<div class="empty-state-sm">คิวเพลงว่างอยู่ กด <strong>+ เพิ่ม</strong> ที่เพลงเพื่อเพิ่มเข้าคิวได้เลย!</div>`;
   }
+  const canEdit = canControlRoom(room);
   return room.queue
     .map(
       (t, idx) => `
-      <div class="queue-row" draggable="true" data-index="${idx}" data-qid="${escapeHtml(t.queueId)}">
+      <div class="queue-row" draggable="${canEdit ? 'true' : 'false'}" data-index="${idx}" data-qid="${escapeHtml(t.queueId)}">
         <span class="queue-index">${idx + 1}</span>
         <img class="queue-thumb" src="${escapeHtml(t.thumbnail || '')}" alt="" onerror="this.style.display='none'" />
         <div class="track-meta">
@@ -416,9 +451,9 @@ function buildQueueHtml(room) {
           <div class="track-sub">${escapeHtml(t.artist)} • เพิ่มโดย ${escapeHtml(t.addedBy?.name || 'ผู้เยี่ยมชม')}</div>
         </div>
         <div class="queue-actions">
-          <button class="q-btn btn-up" type="button" title="เลื่อนขึ้น" ${idx === 0 ? 'disabled' : ''}>↑</button>
-          <button class="q-btn btn-down" type="button" title="เลื่อนลง" ${idx === room.queue.length - 1 ? 'disabled' : ''}>↓</button>
-          <button class="q-btn q-btn-del btn-del" type="button" title="ลบออกจากคิว">🗑️</button>
+          <button class="q-btn btn-up" type="button" title="เลื่อนขึ้น" ${!canEdit || idx === 0 ? 'disabled' : ''}>↑</button>
+          <button class="q-btn btn-down" type="button" title="เลื่อนลง" ${!canEdit || idx === room.queue.length - 1 ? 'disabled' : ''}>↓</button>
+          <button class="q-btn q-btn-del btn-del" type="button" title="ลบออกจากคิว" ${!canEdit ? 'disabled' : ''}>🗑️</button>
         </div>
       </div>
     `
@@ -490,10 +525,14 @@ async function addTrackToRoom(track) {
     showToast('กรุณาเลือกห้องเสียงทางซ้ายก่อนครับ');
     return;
   }
+  if (!canControlRoom(room)) {
+    showToast(`คุณต้องอยู่ในห้อง "${room.channelName}" เท่านั้นจึงจะเพิ่มเพลงได้ (พิมพ์ /panel ใน Discord)`);
+    return;
+  }
   try {
     const res = await fetch(`/api/rooms/${room.guildId}/${room.channelId}/add`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: getAuthHeaders({ 'Content-Type': 'application/json' }),
       body: JSON.stringify({ track, addedBy: currentUser }),
     });
     const data = await res.json();
@@ -509,11 +548,11 @@ async function addTrackToRoom(track) {
 
 async function moveTrack(fromIndex, toIndex) {
   const room = getSelectedRoom();
-  if (!room) return;
+  if (!room || !canControlRoom(room)) return;
   try {
     await fetch(`/api/rooms/${room.guildId}/${room.channelId}/reorder`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: getAuthHeaders({ 'Content-Type': 'application/json' }),
       body: JSON.stringify({ fromIndex, toIndex }),
     });
   } catch {
@@ -523,10 +562,11 @@ async function moveTrack(fromIndex, toIndex) {
 
 async function deleteTrack(queueId) {
   const room = getSelectedRoom();
-  if (!room) return;
+  if (!room || !canControlRoom(room)) return;
   try {
     await fetch(`/api/rooms/${room.guildId}/${room.channelId}/queue/${encodeURIComponent(queueId)}`, {
       method: 'DELETE',
+      headers: getAuthHeaders(),
     });
   } catch {
     showToast('ไม่สามารถลบเพลงออกจากคิวได้');
@@ -535,20 +575,29 @@ async function deleteTrack(queueId) {
 
 btnPause.addEventListener('click', async () => {
   const room = getSelectedRoom();
-  if (!room) return;
-  await fetch(`/api/rooms/${room.guildId}/${room.channelId}/pause`, { method: 'POST' });
+  if (!room || !canControlRoom(room)) return;
+  await fetch(`/api/rooms/${room.guildId}/${room.channelId}/pause`, {
+    method: 'POST',
+    headers: getAuthHeaders(),
+  });
 });
 
 btnSkip.addEventListener('click', async () => {
   const room = getSelectedRoom();
-  if (!room) return;
-  await fetch(`/api/rooms/${room.guildId}/${room.channelId}/skip`, { method: 'POST' });
+  if (!room || !canControlRoom(room)) return;
+  await fetch(`/api/rooms/${room.guildId}/${room.channelId}/skip`, {
+    method: 'POST',
+    headers: getAuthHeaders(),
+  });
 });
 
 btnStop.addEventListener('click', async () => {
   const room = getSelectedRoom();
-  if (!room) return;
-  await fetch(`/api/rooms/${room.guildId}/${room.channelId}/stop`, { method: 'POST' });
+  if (!room || !canControlRoom(room)) return;
+  await fetch(`/api/rooms/${room.guildId}/${room.channelId}/stop`, {
+    method: 'POST',
+    headers: getAuthHeaders(),
+  });
 });
 
 volumeSlider.addEventListener('input', () => {
@@ -557,10 +606,10 @@ volumeSlider.addEventListener('input', () => {
 
 volumeSlider.addEventListener('change', async () => {
   const room = getSelectedRoom();
-  if (!room) return;
+  if (!room || !canControlRoom(room)) return;
   await fetch(`/api/rooms/${room.guildId}/${room.channelId}/volume`, {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
+    headers: getAuthHeaders({ 'Content-Type': 'application/json' }),
     body: JSON.stringify({ volume: volumeSlider.value }),
   });
 });
@@ -568,11 +617,11 @@ volumeSlider.addEventListener('change', async () => {
 if (btnLowBandwidth) {
   btnLowBandwidth.addEventListener('click', async () => {
     const room = getSelectedRoom();
-    if (!room) return;
+    if (!room || !canControlRoom(room)) return;
     const nextVal = !(room.lowBandwidth !== false);
     await fetch(`/api/rooms/${room.guildId}/${room.channelId}/low-bandwidth`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: getAuthHeaders({ 'Content-Type': 'application/json' }),
       body: JSON.stringify({ enabled: nextVal }),
     });
     showToast(

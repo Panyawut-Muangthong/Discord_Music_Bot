@@ -199,8 +199,15 @@ async function handleInteraction(interaction) {
 
 async function handleButton(interaction) {
   const [action, channelId] = interaction.customId.split(':');
-  const { guildId } = interaction;
+  const { guildId, user } = interaction;
   if (!channelId) return;
+
+  if (!roomManager.isUserInRoom(guildId, channelId, user.id)) {
+    return interaction.reply({
+      content: '🔊 คุณต้องอยู่ในห้องเสียงนี้เท่านั้นจึงจะกดควบคุมเพลงได้',
+      ephemeral: true,
+    });
+  }
 
   if (action === 'skip') {
     await roomManager.skip(guildId, channelId);

@@ -44,6 +44,10 @@ class RoomManager extends EventEmitter {
         status: 'idle',
         volume: 80,
         lowBandwidth: true,
+        autoplay: true,
+        lastTrack: null,
+        historyIds: new Set(),
+        _stoppedManually: false,
         connection: null,
         player: null,
         resource: null,
@@ -64,15 +68,16 @@ class RoomManager extends EventEmitter {
   }
 
   /**
-   * Build a serializable list of all voice rooms in a guild (or all guilds).
+   * Build a serializable list of voice rooms for a single guild (never mix servers).
    */
   getRoomsSnapshot(guildId = null) {
     const mainClient = this.clients[0];
     if (!mainClient || !mainClient.isReady()) return [];
 
-    const guilds = guildId
-      ? [mainClient.guilds.cache.get(guildId)].filter(Boolean)
-      : [...mainClient.guilds.cache.values()];
+    const targetGuild = guildId
+      ? mainClient.guilds.cache.get(guildId)
+      : [...mainClient.guilds.cache.values()][0];
+    const guilds = targetGuild ? [targetGuild] : [];
 
     const result = [];
     for (const guild of guilds) {
@@ -108,6 +113,19 @@ class RoomManager extends EventEmitter {
       }
     }
     return result;
+  }
+
+  /**
+   * Check whether a Discord user is currently inside the specified voice channel.
+   */
+  isUserInRoom(guildId, channelId, userId) {
+    if (!guildId || !channelId || !userId || userId === 'web-guest') return false;
+    const mainClient = this.clients[0];
+    if (!mainClient) return false;
+    const guild = mainClient.guilds.cache.get(guildId);
+    if (!guild) return false;
+    const member = guild.members.cache.get(userId);
+    return Boolean(member && member.voice?.channelId === channelId);
   }
 
   /**
@@ -423,6 +441,21 @@ class RoomManager extends EventEmitter {
     }
 
     if (room.queue.length === 0) {
+      // If Autoplay is enabled and we didn't manually stop, fetch a related YouTube Music song
+      if (room.autoplay && !room._stoppedManually && room.lastTrack) {
+        const related = await musicService.getRelatedTrack(room.lastTrack, room.historyIds);
+        if (gen !== room.playGen) return;
+        if (related) {
+          room.queue.push({
+            queueId: crypto.randomUUID(),
+            ...related,
+            addedAt: Date.now(),
+          });
+        }
+      }
+    }
+
+    if (room.queue.length === 0) {
       room.currentTrack = null;
       room.status = 'idle';
       room.resource = null;
@@ -442,7 +475,16 @@ class RoomManager extends EventEmitter {
     }
 
     const nextTrack = room.queue.shift();
+    room._stoppedManually = false;
     room.currentTrack = nextTrack;
+    room.lastTrack = nextTrack;
+    if (nextTrack.id) {
+      room.historyIds.add(nextTrack.id);
+      if (room.historyIds.size > 50) {
+        const oldest = room.historyIds.values().next().value;
+        room.historyIds.delete(oldest);
+      }
+    }
     room.status = 'playing';
     this._emitUpdate(room.guildId);
 
@@ -634,6 +676,8 @@ class RoomManager extends EventEmitter {
   stop(guildId, channelId) {
     const room = this.rooms.get(this._roomKey(guildId, channelId));
     if (!room) return false;
+    room._stoppedManually = true;
+    room.lastTrack = null;
     room.queue = [];
     this._cleanupConnection(room);
     this._emitUpdate(guildId);
