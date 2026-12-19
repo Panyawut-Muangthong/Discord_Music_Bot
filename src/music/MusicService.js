@@ -491,6 +491,7 @@ class MusicService {
                   }
                   resolve({
                     url: info.url,
+                    webpageUrl: info.webpage_url || urlToFetch,
                     headers: info.http_headers || {},
                   });
                 } catch (parseErr) {
@@ -514,6 +515,7 @@ class MusicService {
             [],
             'bestaudio[protocol^=http][protocol!*=m3u8]/bestaudio/best'
           );
+          streamInfo.ytdlpUrl = streamInfo.webpageUrl || `scsearch1:${cleanTerm}`;
         } catch (scErr) {
           console.warn('[MusicService] SoundCloud direct failed, trying YouTube:', scErr.message);
         }
@@ -584,6 +586,8 @@ class MusicService {
     const { url: directUrl, headers } = await this.resolveDirectStream(track, lowBandwidth);
 
     const isHls = directUrl.includes('.m3u8');
+    const safeSeek = Math.max(0, Math.floor(Number(seekSec) || 0));
+
     const ffArgs = isHls
       ? []
       : [
@@ -600,24 +604,25 @@ class MusicService {
     if (headers['User-Agent']) {
       ffArgs.push('-user_agent', headers['User-Agent']);
     }
-    const headerLines = Object.entries(headers)
-      .filter(([k]) => k.toLowerCase() !== 'user-agent')
-      .map(([k, v]) => `${k}: ${v}`)
-      .join('\r\n');
-    if (headerLines) {
-      ffArgs.push('-headers', `${headerLines}\r\n`);
+    if (!isHls) {
+      const headerLines = Object.entries(headers)
+        .filter(([k]) => k.toLowerCase() !== 'user-agent')
+        .map(([k, v]) => `${k}: ${v}`)
+        .join('\r\n');
+      if (headerLines) {
+        ffArgs.push('-headers', `${headerLines}\r\n`);
+      }
     }
 
-    const safeSeek = Math.max(0, Math.floor(Number(seekSec) || 0));
     if (safeSeek > 0) {
       ffArgs.push('-ss', String(safeSeek));
     }
 
+    if (!isHls) {
+      ffArgs.push('-probesize', '32k', '-analyzeduration', '0');
+    }
+
     ffArgs.push(
-      '-probesize',
-      '32k',
-      '-analyzeduration',
-      '0',
       '-i',
       directUrl,
       '-loglevel',
@@ -638,6 +643,7 @@ class MusicService {
     const jitterBuffer = new PassThrough({ highWaterMark: 128 * 1024 });
     ff.stdout.pipe(jitterBuffer);
 
+    const startedAt = Date.now();
     let stderrBuf = '';
     ff.stderr.on('data', (d) => {
       stderrBuf += d.toString();
@@ -647,8 +653,9 @@ class MusicService {
       jitterBuffer.destroy(err);
     });
     ff.on('close', (code) => {
-      if (code && code !== 0 && !ff.killed) {
-        console.warn(`[MusicService] ffmpeg exited (${code}):`, stderrBuf.trim() || '(no stderr)');
+      const ranMs = Date.now() - startedAt;
+      if ((code && code !== 0 && !ff.killed) || (!ff.killed && ranMs < 2000)) {
+        console.warn(`[MusicService] ffmpeg exited (${code}) after ${ranMs}ms:`, stderrBuf.trim() || '(no stderr)');
       }
       if (!jitterBuffer.destroyed) {
         jitterBuffer.end();
