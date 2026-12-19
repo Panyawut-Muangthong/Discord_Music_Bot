@@ -1,4 +1,19 @@
 require('dotenv').config();
+
+// In-memory ring buffer of recent console logs for remote diagnostics (/api/logs)
+global.__botLogs = [];
+for (const level of ['log', 'warn', 'error']) {
+  const orig = console[level].bind(console);
+  console[level] = (...args) => {
+    const line = `[${new Date().toISOString()}] [${level.toUpperCase()}] ${args
+      .map((a) => (a instanceof Error ? a.stack || a.message : typeof a === 'object' ? JSON.stringify(a) : String(a)))
+      .join(' ')}`;
+    global.__botLogs.push(line);
+    if (global.__botLogs.length > 120) global.__botLogs.shift();
+    orig(...args);
+  };
+}
+
 const { Client, GatewayIntentBits, REST, Routes } = require('discord.js');
 const roomManager = require('./rooms/RoomManager');
 const { commandDefinitions, handleInteraction } = require('./commands/commands');

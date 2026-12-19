@@ -94,6 +94,10 @@ function startWebServer(port = 3000) {
     });
   });
 
+  app.get('/api/logs', (req, res) => {
+    res.json({ logs: global.__botLogs || [] });
+  });
+
   // --- Rooms & Playback API ---
 
   app.get('/api/rooms', (req, res) => {
