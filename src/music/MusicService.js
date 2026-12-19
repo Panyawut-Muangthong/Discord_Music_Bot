@@ -400,7 +400,7 @@ class MusicService {
         ? 'bestaudio[abr<=96]/bestaudio[abr<=128]/bestaudio/best'
         : 'bestaudio[ext=webm]/bestaudio/best';
 
-      const runYtdlpOnce = (extraArgs = []) =>
+      const runYtdlpOnce = (urlToFetch, extraArgs = [], fmtSelector = formatSelector) =>
         this._runSerializedYtdlp(
           () =>
             new Promise((resolve, reject) => {
@@ -418,8 +418,8 @@ class MusicService {
                 ...getCookiesArg(),
                 ...extraArgs,
                 '-f',
-                formatSelector,
-                targetUrl,
+                fmtSelector,
+                urlToFetch,
               ];
               const proc = spawn(ytdlpPath, args, { stdio: ['ignore', 'pipe', 'pipe'] });
 
@@ -450,14 +450,24 @@ class MusicService {
 
       let streamInfo;
       try {
-        streamInfo = await runYtdlpOnce();
+        streamInfo = await runYtdlpOnce(targetUrl);
       } catch (firstErr) {
-        // Fallback for cloud/datacenter IPs (e.g. Render) when default client fails
-        console.warn('[MusicService] Retrying yt-dlp with fallback clients:', firstErr.message);
-        streamInfo = await runYtdlpOnce([
-          '--extractor-args',
-          'youtube:player_client=tv_simply,android_vr',
-        ]);
+        console.warn('[MusicService] Retrying yt-dlp with android_vr:', firstErr.message);
+        try {
+          streamInfo = await runYtdlpOnce(targetUrl, [
+            '--extractor-args',
+            'youtube:player_client=android_vr',
+          ]);
+        } catch (secondErr) {
+          // Final fallback for cloud IPs blocked by YouTube: SoundCloud search
+          const cleanTerm = `${track.title || ''} ${track.artist || ''}`
+            .replace(/\[[^\]]*\]|\([^)]*\)/g, ' ')
+            .replace(/\s+/g, ' ')
+            .trim();
+          if (!cleanTerm) throw secondErr;
+          console.warn('[MusicService] YouTube blocked on cloud IP, falling back to SoundCloud:', cleanTerm);
+          streamInfo = await runYtdlpOnce(`scsearch1:${cleanTerm}`, [], 'bestaudio/best');
+        }
       }
 
       if (this._streamCache.size >= 30) {
