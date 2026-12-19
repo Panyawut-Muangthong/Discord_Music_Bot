@@ -26,6 +26,18 @@ const ytdlpPath =
     : path.join(binDir, process.platform === 'win32' ? 'yt-dlp.exe' : 'yt-dlp');
 
 const cookiesFilePath = path.join(require('os').tmpdir(), 'yt-cookies.txt');
+function getProxyArg() {
+  const proxy = (process.env.YTDLP_PROXY || '').trim();
+  return proxy ? ['--proxy', proxy] : [];
+}
+
+function isCloudSoundCloudMode() {
+  if (process.env.CLOUD_MODE === 'true') return true;
+  if (process.env.CLOUD_MODE === 'false') return false;
+  // Auto-enable fast SoundCloud mode on Render when no proxy is configured
+  return Boolean(process.env.RENDER && !(process.env.YTDLP_PROXY || '').trim());
+}
+
 function getCookiesArg() {
   const raw = (process.env.YOUTUBE_COOKIES || '').trim();
   if (!raw) return [];
@@ -72,6 +84,45 @@ class MusicService {
     const next = this._ytdlpLock.then(fn, fn);
     this._ytdlpLock = next.catch(() => {});
     return next;
+  }
+
+  /**
+   * Fetch a related YouTube Music track ("Up Next") for Autoplay when queue is empty.
+   */
+  async getRelatedTrack(track, excludeIds = new Set()) {
+    if (!track?.id) return null;
+    try {
+      const yt = await this._getInnertube();
+      const up = await yt.music.getUpNext(track.id);
+      const items = up?.contents || [];
+      for (const item of items) {
+        const vid = item.video_id || item.id;
+        if (!vid || vid === track.id || excludeIds.has(vid)) continue;
+        const title = extractText(item.title) || 'Recommended Track';
+        const artists =
+          (item.artists || item.authors || [])
+            .map((a) => a?.name)
+            .filter(Boolean)
+            .join(', ') || 'YouTube Music';
+        const durSec = item.duration?.seconds || 0;
+        const durRaw = item.duration?.text || (durSec ? formatSec(durSec) : '0:00');
+        const thumbList = item.thumbnails || item.thumbnail?.contents || [];
+        return {
+          id: vid,
+          title,
+          artist: artists,
+          url: `https://www.youtube.com/watch?v=${vid}`,
+          durationSec: durSec,
+          durationRaw: durRaw,
+          thumbnail: pickBestThumbnail(thumbList, vid, true),
+          source: 'ytmusic',
+          addedBy: { id: 'autoplay', name: 'เล่นอัตโนมัติ' },
+        };
+      }
+      return null;
+    } catch {
+      return null;
+    }
   }
 
   /**
@@ -415,6 +466,7 @@ class MusicService {
                 '--js-runtimes',
                 `node:${process.execPath}`,
                 ...(process.platform === 'win32' ? ['--force-ipv4'] : []),
+                ...getProxyArg(),
                 ...getCookiesArg(),
                 ...extraArgs,
                 '-f',
@@ -448,25 +500,36 @@ class MusicService {
             })
         );
 
+      const cleanTerm = `${track.title || ''} ${track.artist || ''}`
+        .replace(/\[[^\]]*\]|\([^)]*\)/g, ' ')
+        .replace(/\s+/g, ' ')
+        .trim();
+
       let streamInfo;
-      try {
-        streamInfo = await runYtdlpOnce(targetUrl);
-      } catch (firstErr) {
-        console.warn('[MusicService] Retrying yt-dlp with android_vr:', firstErr.message);
+      if (isCloudSoundCloudMode() && cleanTerm) {
         try {
-          streamInfo = await runYtdlpOnce(targetUrl, [
-            '--extractor-args',
-            'youtube:player_client=android_vr',
-          ]);
-        } catch (secondErr) {
-          // Final fallback for cloud IPs blocked by YouTube: SoundCloud search
-          const cleanTerm = `${track.title || ''} ${track.artist || ''}`
-            .replace(/\[[^\]]*\]|\([^)]*\)/g, ' ')
-            .replace(/\s+/g, ' ')
-            .trim();
-          if (!cleanTerm) throw secondErr;
-          console.warn('[MusicService] YouTube blocked on cloud IP, falling back to SoundCloud:', cleanTerm);
+          console.log('[MusicService] CLOUD_MODE: resolving directly via SoundCloud:', cleanTerm);
           streamInfo = await runYtdlpOnce(`scsearch1:${cleanTerm}`, [], 'bestaudio/best');
+        } catch (scErr) {
+          console.warn('[MusicService] SoundCloud direct failed, trying YouTube:', scErr.message);
+        }
+      }
+
+      if (!streamInfo) {
+        try {
+          streamInfo = await runYtdlpOnce(targetUrl);
+        } catch (firstErr) {
+          console.warn('[MusicService] Retrying yt-dlp with android_vr:', firstErr.message);
+          try {
+            streamInfo = await runYtdlpOnce(targetUrl, [
+              '--extractor-args',
+              'youtube:player_client=android_vr',
+            ]);
+          } catch (secondErr) {
+            if (!cleanTerm) throw secondErr;
+            console.warn('[MusicService] YouTube blocked on cloud IP, falling back to SoundCloud:', cleanTerm);
+            streamInfo = await runYtdlpOnce(`scsearch1:${cleanTerm}`, [], 'bestaudio/best');
+          }
         }
       }
 
