@@ -509,7 +509,11 @@ class MusicService {
       if (isCloudSoundCloudMode() && cleanTerm) {
         try {
           console.log('[MusicService] CLOUD_MODE: resolving directly via SoundCloud:', cleanTerm);
-          streamInfo = await runYtdlpOnce(`scsearch1:${cleanTerm}`, [], 'bestaudio/best');
+          streamInfo = await runYtdlpOnce(
+            `scsearch1:${cleanTerm}`,
+            [],
+            'bestaudio[protocol^=http][protocol!*=m3u8]/bestaudio/best'
+          );
         } catch (scErr) {
           console.warn('[MusicService] SoundCloud direct failed, trying YouTube:', scErr.message);
         }
@@ -528,7 +532,11 @@ class MusicService {
           } catch (secondErr) {
             if (!cleanTerm) throw secondErr;
             console.warn('[MusicService] YouTube blocked on cloud IP, falling back to SoundCloud:', cleanTerm);
-            streamInfo = await runYtdlpOnce(`scsearch1:${cleanTerm}`, [], 'bestaudio/best');
+            streamInfo = await runYtdlpOnce(
+              `scsearch1:${cleanTerm}`,
+              [],
+              'bestaudio[protocol^=http][protocol!*=m3u8]/bestaudio/best'
+            );
           }
         }
       }
@@ -575,16 +583,19 @@ class MusicService {
     }
     const { url: directUrl, headers } = await this.resolveDirectStream(track, lowBandwidth);
 
-    const ffArgs = [
-      '-reconnect',
-      '1',
-      '-reconnect_streamed',
-      '1',
-      '-reconnect_on_network_error',
-      '1',
-      '-reconnect_delay_max',
-      '3',
-    ];
+    const isHls = directUrl.includes('.m3u8');
+    const ffArgs = isHls
+      ? []
+      : [
+          '-reconnect',
+          '1',
+          '-reconnect_streamed',
+          '1',
+          '-reconnect_on_network_error',
+          '1',
+          '-reconnect_delay_max',
+          '3',
+        ];
 
     if (headers['User-Agent']) {
       ffArgs.push('-user_agent', headers['User-Agent']);
@@ -636,8 +647,8 @@ class MusicService {
       jitterBuffer.destroy(err);
     });
     ff.on('close', (code) => {
-      if (code && code !== 0 && !ff.killed && stderrBuf.trim()) {
-        console.warn(`[MusicService] ffmpeg exited (${code}):`, stderrBuf.trim());
+      if (code && code !== 0 && !ff.killed) {
+        console.warn(`[MusicService] ffmpeg exited (${code}):`, stderrBuf.trim() || '(no stderr)');
       }
       if (!jitterBuffer.destroyed) {
         jitterBuffer.end();
